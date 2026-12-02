@@ -1,8 +1,8 @@
-"""TOTVS News — GitHub Action da EFFISOLVE.
+"""EffiNews — GitHub Action da EFFISOLVE.
 
-Lê as newsletters do TOTVS Informa numa caixa IMAP, resume com IA no estilo
-Telegram (curto, com emojis e links "Leia mais" do próprio e-mail) e publica
-no grupo. Um e-mail só é marcado como lido depois que a mensagem chega ao
+Lê numa caixa IMAP os comunicados das fontes cadastradas (padrão: newsletter
+do TOTVS Informa), resume com IA no estilo Telegram (curto, com emojis e links
+"Leia mais" do próprio e-mail) e publica no grupo. Um e-mail só é marcado como lido depois que a mensagem chega ao
 Telegram; se algo falhar, ele é tentado de novo na próxima execução.
 
 A IA é qualquer provedor com API no padrão OpenAI (chat/completions). Padrão:
@@ -31,14 +31,14 @@ import sys
 import time
 from email.header import decode_header, make_header
 from email.message import Message
-from email.utils import parsedate_to_datetime
+from email.utils import parseaddr, parsedate_to_datetime
 
 import requests
 from bs4 import BeautifulSoup
 from imapclient import IMAPClient
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-log = logging.getLogger("totvs-news")
+log = logging.getLogger("effinews")
 
 TELEGRAM_LIMIT = 4096
 MAX_TEXT_FOR_AI = 12000
@@ -48,7 +48,8 @@ AI_RETRY_WAITS = [10, 30]  # segundos entre tentativas quando a IA está sobreca
 TRANSIENT = (429, 500, 502, 503, 504)
 
 DEFAULT_FROM = "totvsinforma@totvs.com.br"
-DEFAULT_PUBLICO = "a equipe de TI e sistemas de uma empresa que usa produtos TOTVS"
+DEFAULT_FROM_NOME = "TOTVS Informa"
+DEFAULT_PUBLICO = "a equipe de TI e sistemas da empresa"
 DEFAULT_AI_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_AI_MODEL = "openai/gpt-oss-120b,openai/gpt-oss-20b"
 DEFAULT_AI2_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
@@ -85,6 +86,24 @@ def endereco_valido(valor: str) -> bool:
     return bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", valor))
 
 
+def ler_fontes(texto: str, legado: str) -> list[tuple[str, str]]:
+    """Fontes = (endereço exato, nome no aviso), uma por linha: "endereço | nome".
+
+    Sem FONTES, vale TOTVS_FROM_FILTER (ou o padrão do TOTVS Informa).
+    """
+    fontes: list[tuple[str, str]] = []
+    for linha in texto.replace(";", "\n").splitlines():
+        linha = linha.strip()
+        if not linha or linha.startswith("#"):
+            continue
+        end, _, nome = linha.partition("|")
+        end = end.strip()
+        fontes.append((end, nome.strip() or end.split("@")[-1]))
+    if not fontes:
+        fontes = [(legado, DEFAULT_FROM_NOME if legado == DEFAULT_FROM or not texto else legado)]
+    return fontes
+
+
 def lista(valor: str) -> list[str]:
     return [m.strip() for m in valor.split(",") if m.strip()]
 
@@ -100,20 +119,22 @@ class Config:
         self.imap_folder = env("IMAP_FOLDER", "INBOX")
         self.processed_folder = env("IMAP_PROCESSED_FOLDER", "", required=False)
 
-        self.from_filter = env("TOTVS_FROM_FILTER", DEFAULT_FROM)
+        # fontes de avisos: uma por linha, "endereço exato | nome que aparece no aviso"
+        legado = env("TOTVS_FROM_FILTER", DEFAULT_FROM)
+        self.fontes = ler_fontes(env("FONTES", "", required=False), legado)
         # remetente extra só para testes (ex.: a TI encaminhando uma newsletter).
         # A mensagem sai marcada como TESTE. Deixe vazio em produção.
         self.test_filter = env("TESTE_FROM_FILTER", "", required=False)
         if strict:
-            for nome, valor in (("TOTVS_FROM_FILTER", self.from_filter),
-                                ("TESTE_FROM_FILTER", self.test_filter)):
+            origem = "FONTES" if env("FONTES", "", required=False) else "TOTVS_FROM_FILTER"
+            for nome, valor in [(origem, f) for f, _ in self.fontes] + [("TESTE_FROM_FILTER", self.test_filter)]:
                 if valor and not endereco_valido(valor):
                     raise SystemExit(
-                        f"{nome}='{valor}' não é um endereço completo. Use o e-mail exato do "
+                        f"{nome}: '{valor}' não é um endereço completo. Use o e-mail exato do "
                         "remetente (ex.: totvsinforma@totvs.com.br); filtrar só pelo nome "
                         "deixaria passar e-mails falsos."
                     )
-        self.senders = [self.from_filter] + ([self.test_filter] if self.test_filter else [])
+        self.senders = [f for f, _ in self.fontes] + ([self.test_filter] if self.test_filter else [])
 
         self.max_emails = int(env("MAX_EMAILS", "10"))
         self.dry_run = dry
@@ -148,6 +169,17 @@ class Config:
         order = [o for o in self.ai_order if o in providers]
         order += [o for o in providers if o not in order]  # nenhum provedor fica de fora
         return [(o, *providers[o]) for o in order if all_ or providers[o][1]]
+
+    def fonte_de(self, sender: str) -> tuple[str, bool] | None:
+        """(nome da fonte, é_teste) se o endereço do remetente for idêntico ao de
+        uma fonte (ou ao de teste); None caso contrário."""
+        addr = parseaddr(sender)[1].strip().lower()
+        for end, nome in self.fontes:
+            if addr == end.lower():
+                return nome, False
+        if self.test_filter and addr == self.test_filter.lower():
+            return self.fontes[0][1], True
+        return None
 
 
 # --------------------------------------------------------------------------
@@ -226,8 +258,8 @@ def html_to_text_and_links(rich: str) -> tuple[str, list[tuple[str, str]]]:
 # --------------------------------------------------------------------------
 # Resumo por IA, no estilo Telegram
 # --------------------------------------------------------------------------
-PROMPT = """Você transforma newsletters do TOTVS Informa em avisos curtos de Telegram
-para {publico}.
+PROMPT = """Você transforma comunicados recebidos por e-mail (fonte: {fonte}) em avisos
+curtos de Telegram para {publico}.
 
 Responda SOMENTE com um JSON neste formato:
 {{
@@ -260,7 +292,8 @@ Regras:
 - Não use Markdown nem HTML nos textos."""
 
 
-def ask_ai(cfg: Config, subject: str, text: str, links: list[tuple[str, str]]) -> dict | None:
+def ask_ai(cfg: Config, subject: str, text: str, links: list[tuple[str, str]],
+           fonte: str = DEFAULT_FROM_NOME) -> dict | None:
     if not cfg.ai_providers():
         log.warning("AI_API_KEY e AI2_API_KEY ausentes: enviando sem resumo de IA.")
         return None
@@ -275,7 +308,7 @@ def ask_ai(cfg: Config, subject: str, text: str, links: list[tuple[str, str]]) -
         f"Conteúdo do e-mail:\n{text[:MAX_TEXT_FOR_AI]}"
     )
     messages = [
-        {"role": "system", "content": PROMPT.format(publico=cfg.publico)},
+        {"role": "system", "content": PROMPT.format(publico=cfg.publico, fonte=fonte)},
         {"role": "user", "content": user},
     ]
     # Cada provedor aceita vários modelos separados por vírgula. Se um modelo
@@ -309,7 +342,7 @@ _pauses: dict[str, float] | None = None
 
 
 def _state_file() -> str:
-    return env("AI_STATE_FILE", ".totvs-news-ia.json")
+    return env("AI_STATE_FILE", ".effinews-ia.json")
 
 
 def _load_pauses() -> dict[str, float]:
@@ -411,7 +444,7 @@ def fallback_summary(subject: str, text: str) -> dict:
 # Telegram
 # --------------------------------------------------------------------------
 # Assinatura do produto: fixa de propósito (não é configuração do cliente).
-ASSINATURA = '<i>🤖 TOTVS News · <a href="https://effisolve.com.br">EFFISOLVE</a></i>'
+ASSINATURA = '<i>🤖 EffiNews · <a href="https://effisolve.com.br">EFFISOLVE</a></i>'
 
 READ_MORE = re.compile(r"leia|saiba|confira|acesse|veja|inscrev|participe|baixe|assista|clique", re.I)
 
@@ -421,13 +454,14 @@ def a_tag(href: str, label: str) -> str:
 
 
 def build_message(
-    summary: dict, subject: str, date: str, links: list[tuple[str, str]], test: bool = False
+    summary: dict, subject: str, date: str, links: list[tuple[str, str]], test: bool = False,
+    fonte: str = DEFAULT_FROM_NOME,
 ) -> str:
     esc = html.escape
     title = str(summary.get("titulo") or subject).strip()
-    parts = ["🧪 <b>TESTE</b> — mensagem de teste do TOTVS News"] if test else []
+    parts = ["🧪 <b>TESTE</b> — mensagem de teste do EffiNews"] if test else []
     parts.append(f"{summary.get('emoji') or '📰'} <b>{esc(title)}</b>")
-    meta = "🏷 TOTVS Informa" + (f" · 🗓 {esc(date)}" if date else "")
+    meta = f"🏷 {esc(fonte)}" + (f" · 🗓 {esc(date)}" if date else "")
     parts += [f"<i>{meta}</i>", ""]
 
     used: set[int] = set()
@@ -545,7 +579,6 @@ def diagnose(cfg: Config) -> int:
     if not detalhar:
         log.warning("Repositório público ou visibilidade desconhecida: o diagnóstico mostra só "
                     "contagens, sem remetentes e assuntos (os logs ficariam visíveis a qualquer pessoa).")
-    dominio_remetente = cfg.from_filter.split("@", 1)[-1]
     with IMAPClient(cfg.imap_host, port=cfg.imap_port, ssl=True, timeout=60) as server:
         server.login(cfg.email_user, cfg.email_password)
         folders = [f[2] for f in server.list_folders()]
@@ -555,13 +588,18 @@ def diagnose(cfg: Config) -> int:
             try:
                 info = server.select_folder(folder, readonly=True)
                 total = info.get(b"EXISTS", 0)
-                exato = server.search(["FROM", cfg.from_filter]) if total else []
-                dominio = server.search(["FROM", dominio_remetente]) if total else []
-                log.info("  %d e-mails | remetente '%s': %d | domínio %s: %d",
-                         total, cfg.from_filter, len(exato), dominio_remetente, len(dominio))
+                log.info("  %d e-mails", total)
+                dominios: set[int] = set()
+                for end, nome in cfg.fontes:
+                    dom = end.split("@", 1)[-1]
+                    exato = server.search(["FROM", end]) if total else []
+                    dominio = server.search(["FROM", dom]) if total else []
+                    dominios.update(dominio)
+                    log.info("  fonte %s: remetente '%s': %d | domínio %s: %d",
+                             nome, end, len(exato), dom, len(dominio))
                 if not detalhar:
                     continue
-                for line in header_summary(server, sorted(dominio)[-10:]):
+                for line in header_summary(server, sorted(dominios)[-10:]):
                     log.info(line)
                 if folder.upper() == "INBOX" and total:
                     log.info("  Últimos 10 e-mails da INBOX:")
@@ -671,11 +709,16 @@ def verificar() -> int:
     else:
         r.aviso("Secret AI2_API_KEY (IA reserva) não cadastrado: sem reserva se a principal falhar")
 
-    if endereco_valido(cfg.from_filter):
-        r.ok(f"Remetente: {cfg.from_filter}")
-    else:
-        r.falta(f"TOTVS_FROM_FILTER='{cfg.from_filter}' não é um endereço completo; "
-                "use o e-mail exato (ex.: totvsinforma@totvs.com.br)")
+    for end, nome in cfg.fontes:
+        if endereco_valido(end):
+            r.ok(f"Fonte {nome}: {end}")
+        else:
+            r.falta(f"Fonte {nome}: '{end}' não é um endereço completo; use o e-mail exato "
+                    "(ex.: totvsinforma@totvs.com.br)")
+    if any(end.lower() != DEFAULT_FROM for end, _ in cfg.fontes):
+        r.aviso("Fontes além do TOTVS Informa: cadastre só comunicados públicos ou de massa. "
+                "Nos planos gratuitos, a IA pode usar o conteúdo para treino; e-mails internos "
+                "ou com dados de pessoas exigem provedor de IA que não use os dados")
     if cfg.test_filter:
         if endereco_valido(cfg.test_filter):
             r.aviso(f"TESTE_FROM_FILTER preenchido ({cfg.test_filter}): apague em produção")
@@ -686,11 +729,11 @@ def verificar() -> int:
     else:
         r.ok(f"Público: {cfg.publico}")
 
-    ativo = env("TOTVS_NEWS_ATIVO", "", required=False).lower()
+    ativo = env("EFFINEWS_ATIVO", "", required=False).lower()
     if ativo == "true":
-        r.ok("TOTVS_NEWS_ATIVO=true: o agendamento está ligado")
+        r.ok("EFFINEWS_ATIVO=true: o agendamento está ligado")
     else:
-        r.aviso("TOTVS_NEWS_ATIVO diferente de true: o agendamento está desligado "
+        r.aviso("EFFINEWS_ATIVO diferente de true: o agendamento está desligado "
                 "(ligue depois que tudo estiver ✅)")
 
     publico = repo_publico()
@@ -711,13 +754,15 @@ def verificar() -> int:
                 pastas = [f[2] for f in server.list_folders()]
                 if cfg.imap_folder in pastas:
                     server.select_folder(cfg.imap_folder, readonly=True)  # só leitura
-                    nao_lidos = server.search(["UNSEEN", "FROM", cfg.from_filter])
-                    todos = server.search(["FROM", cfg.from_filter])
-                    r.ok(f"Pasta {cfg.imap_folder}: {len(todos)} e-mail(s) de {cfg.from_filter}, "
-                         f"{len(nao_lidos)} não lido(s)")
-                    if not todos:
-                        r.aviso("Nenhum e-mail do remetente ainda: confira a inscrição no TOTVS "
-                                "Informa ou rode o TOTVS News com diagnose")
+                    for end, nome in cfg.fontes:
+                        nao_lidos = server.search(["UNSEEN", "FROM", end])
+                        todos = server.search(["FROM", end])
+                        if todos:
+                            r.ok(f"Pasta {cfg.imap_folder}, fonte {nome}: {len(todos)} e-mail(s), "
+                                 f"{len(nao_lidos)} não lido(s)")
+                        else:
+                            r.aviso(f"Fonte {nome}: nenhum e-mail de {end} ainda; confira a "
+                                    "inscrição ou rode o EffiNews com diagnose")
                 else:
                     r.falta(f"Pasta IMAP_FOLDER='{cfg.imap_folder}' não existe. Pastas: {', '.join(pastas)}")
                 if cfg.processed_folder:
@@ -783,8 +828,8 @@ def verificar() -> int:
     if r.faltas:
         resumo = ["\n## ❌ O que falta", *[f"{i}. {t}" for i, t in enumerate(r.faltas, 1)]]
     else:
-        resumo = ["\n## ✅ Tudo pronto", "Rode o TOTVS News com dry_run e depois ligue o agendamento."]
-    texto = "# Verificar configuração — TOTVS News\n" + "\n".join(r.linhas + resumo) + "\n"
+        resumo = ["\n## ✅ Tudo pronto", "Rode o EffiNews com dry_run e depois ligue o agendamento."]
+    texto = "# Verificar configuração — EffiNews\n" + "\n".join(r.linhas + resumo) + "\n"
     log.info("\n".join(resumo))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
@@ -796,11 +841,28 @@ def verificar() -> int:
 # --------------------------------------------------------------------------
 # Fluxo principal
 # --------------------------------------------------------------------------
-def search_senders(server: IMAPClient, criteria: list, senders: list[str]) -> list[int]:
+def search_senders(server: IMAPClient, criteria: list, cfg: Config) -> list[int]:
+    """UIDs cujo remetente é idêntico ao de uma fonte.
+
+    A busca FROM do IMAP compara por trecho (aceitaria, por exemplo,
+    totvsinforma@totvs.com.br.golpe.com), por isso o endereço é conferido
+    exatamente pelo cabeçalho antes de processar.
+    """
     uids: set[int] = set()
-    for sender in senders:
+    for sender in cfg.senders:
         uids.update(server.search(criteria + ["FROM", sender]))
-    return sorted(uids)
+    if not uids:
+        return []
+    data = server.fetch(sorted(uids), ["BODY.PEEK[HEADER.FIELDS (FROM)]"])
+    ok = []
+    for uid in sorted(uids):
+        raw = data.get(uid, {}).get(b"BODY[HEADER.FIELDS (FROM)]", b"")
+        sender = decode(email.message_from_bytes(raw).get("From"))
+        if cfg.fonte_de(sender):
+            ok.append(uid)
+        else:
+            log.warning("UID %s ignorado: remetente '%s' não é idêntico a nenhuma fonte.", uid, sender)
+    return ok
 
 
 def main() -> int:
@@ -821,12 +883,12 @@ def main() -> int:
         server.select_folder(cfg.imap_folder, readonly=cfg.dry_run)
 
         if cfg.include_seen:
-            uids = search_senders(server, [], cfg.senders)
+            uids = search_senders(server, [], cfg)
             log.info("TESTE com e-mails já lidos — total de %s: %d (processando os %d mais recentes)",
                      cfg.senders, len(uids), min(len(uids), cfg.max_emails))
             uids = uids[-cfg.max_emails:] if uids else []
         else:
-            uids = search_senders(server, ["UNSEEN"], cfg.senders)
+            uids = search_senders(server, ["UNSEEN"], cfg)
             log.info("E-mails não lidos de %s: %d", cfg.senders, len(uids))
             uids = uids[: cfg.max_emails]
 
@@ -851,10 +913,9 @@ def main() -> int:
             links = links[:MAX_LINKS_FOR_AI]
 
             log.info("UID %s | %s | %s | %d links", uid, sender, subject, len(links))
-            summary = ask_ai(cfg, subject, text, links) or fallback_summary(subject, text)
-            is_test = (bool(cfg.test_filter) and cfg.test_filter.lower() in sender.lower()
-                       and cfg.from_filter.lower() not in sender.lower())
-            message = build_message(summary, subject, date, links, test=is_test)
+            fonte, is_test = cfg.fonte_de(sender) or (cfg.fontes[0][1], False)
+            summary = ask_ai(cfg, subject, text, links, fonte) or fallback_summary(subject, text)
+            message = build_message(summary, subject, date, links, test=is_test, fonte=fonte)
 
             if cfg.dry_run:
                 log.info("DRY_RUN — mensagem que seria enviada:\n%s\n", message)

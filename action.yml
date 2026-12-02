@@ -1,5 +1,5 @@
-name: "TOTVS News"
-description: "Resume com IA as newsletters do TOTVS Informa recebidas por e-mail e publica no Telegram. Produto EFFISOLVE."
+name: "EffiNews"
+description: "Resume com IA os comunicados recebidos por e-mail (padrão: TOTVS Informa) e publica no Telegram. Produto EFFISOLVE."
 author: "EFFISOLVE"
 branding:
   icon: "send"
@@ -14,7 +14,7 @@ inputs:
     description: "Porta IMAP com SSL (padrão 993)"
     required: false
   email_user:
-    description: "Usuário (endereço) da caixa que recebe o TOTVS Informa"
+    description: "Usuário (endereço) da caixa que recebe os comunicados"
     required: false
   email_password:
     description: "Senha da caixa (use um secret)"
@@ -25,9 +25,12 @@ inputs:
   imap_processed_folder:
     description: "Pasta para onde mover depois de publicar (opcional; precisa existir)"
     required: false
-  # --- Remetentes ---
+  # --- Fontes (remetentes) ---
+  fontes:
+    description: "Uma fonte por linha: 'endereço exato | nome no aviso'. Padrão: totvsinforma@totvs.com.br | TOTVS Informa"
+    required: false
   totvs_from_filter:
-    description: "Endereço exato do remetente (padrão totvsinforma@totvs.com.br). Nunca só uma palavra."
+    description: "Compatibilidade: remetente único, usado quando fontes está vazia"
     required: false
   teste_from_filter:
     description: "Remetente extra só para testes; o aviso sai marcado como TESTE. Vazio em produção."
@@ -41,7 +44,7 @@ inputs:
     required: false
   # --- Público ---
   publico:
-    description: "Para quem são os avisos (usado no prompt da IA). Padrão: a equipe de TI e sistemas de uma empresa que usa produtos TOTVS"
+    description: "Para quem são os avisos (usado no prompt da IA). Padrão: a equipe de TI e sistemas da empresa"
     required: false
   # --- IA principal (padrão Groq) ---
   ai_endpoint:
@@ -79,7 +82,7 @@ inputs:
     required: false
     default: "false"
   diagnose:
-    description: "true = lista as pastas e onde estão os e-mails do remetente; não envia nada"
+    description: "true = lista as pastas e onde estão os e-mails das fontes; não envia nada"
     required: false
     default: "false"
   max_emails:
@@ -109,11 +112,11 @@ runs:
       if: inputs.verificar != 'true'
       uses: actions/cache/restore@v6
       with:
-        path: .totvs-news-ia.json
-        key: totvs-news-ia-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: totvs-news-ia-
+        path: .effinews-ia.json
+        key: effinews-ia-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: effinews-ia-
 
-    - name: TOTVS News
+    - name: EffiNews
       id: bot
       shell: bash
       env:
@@ -124,6 +127,7 @@ runs:
         EMAIL_PASSWORD: ${{ inputs.email_password || env.EMAIL_PASSWORD }}
         IMAP_FOLDER: ${{ inputs.imap_folder || env.IMAP_FOLDER }}
         IMAP_PROCESSED_FOLDER: ${{ inputs.imap_processed_folder || env.IMAP_PROCESSED_FOLDER }}
+        FONTES: ${{ inputs.fontes || env.FONTES }}
         TOTVS_FROM_FILTER: ${{ inputs.totvs_from_filter || env.TOTVS_FROM_FILTER }}
         TESTE_FROM_FILTER: ${{ inputs.teste_from_filter || env.TESTE_FROM_FILTER }}
         TELEGRAM_BOT_TOKEN: ${{ inputs.telegram_bot_token || env.TELEGRAM_BOT_TOKEN }}
@@ -142,15 +146,15 @@ runs:
         DIAGNOSE: ${{ inputs.diagnose }}
         MAX_EMAILS: ${{ inputs.max_emails }}
         VERIFICAR: ${{ inputs.verificar }}
-        AI_STATE_FILE: .totvs-news-ia.json
+        AI_STATE_FILE: .effinews-ia.json
         GITHUB_TOKEN: ${{ github.token }}
       run: |
-        before=$(sha256sum .totvs-news-ia.json 2>/dev/null || true)
+        before=$(sha256sum .effinews-ia.json 2>/dev/null || true)
         set +e
         python "$GITHUB_ACTION_PATH/main.py"
         rc=$?
         set -e
-        after=$(sha256sum .totvs-news-ia.json 2>/dev/null || true)
+        after=$(sha256sum .effinews-ia.json 2>/dev/null || true)
         if [ -n "$after" ] && [ "$before" != "$after" ]; then echo "state_changed=true" >> "$GITHUB_OUTPUT"; fi
         exit $rc
 
@@ -158,5 +162,5 @@ runs:
       if: always() && inputs.verificar != 'true' && steps.bot.outputs.state_changed == 'true'
       uses: actions/cache/save@v6
       with:
-        path: .totvs-news-ia.json
-        key: totvs-news-ia-${{ github.run_id }}-${{ github.run_attempt }}
+        path: .effinews-ia.json
+        key: effinews-ia-${{ github.run_id }}-${{ github.run_attempt }}

@@ -1,4 +1,4 @@
-TOTVS News — GitHub Action
+EffiNews — GitHub Action
 Copyright (c) 2026 EFFISOLVE (https://effisolve.com.br). Todos os direitos reservados.
 
 1. Titularidade. O código-fonte, a documentação e os demais arquivos deste
@@ -9,7 +9,7 @@ Copyright (c) 2026 EFFISOLVE (https://effisolve.com.br). Todos os direitos reser
 
 2. Uso permitido. É permitido executar o Software exclusivamente como GitHub
    Action, referenciando-o num workflow do GitHub Actions pelo endereço
-   oficial (por exemplo, "uses: EFFISOLVE-IT/totvs-news@v1"), com a
+   oficial (por exemplo, "uses: EFFISOLVE-IT/effinews@v1"), com a
    configuração feita pelas entradas e variáveis documentadas.
 
 3. Uso proibido. Sem autorização prévia e por escrito da EFFISOLVE, é
@@ -35,9 +35,9 @@ Copyright (c) 2026 EFFISOLVE (https://effisolve.com.br). Todos os direitos reser
    específico com o usuário dispondo de outra forma.
 
 6. Marcas. TOTVS, Protheus e TOTVS Informa são marcas de seus respectivos
-   titulares. Este Software é independente e não é afiliado, patrocinado nem
-   endossado pela TOTVS S.A. O nome é usado apenas para indicar o conteúdo
-   que o Software processa.
+   titulares. O EffiNews é independente e não é afiliado, patrocinado nem
+   endossado pela TOTVS S.A.; essas marcas são citadas apenas para indicar o
+   conteúdo que o Software pode processar.
 
 7. Rescisão. O descumprimento desta licença encerra automaticamente a
    permissão de uso prevista no item 2.
