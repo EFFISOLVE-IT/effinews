@@ -1,0 +1,45 @@
+TOTVS News — GitHub Action
+Copyright (c) 2026 EFFISOLVE (https://effisolve.com.br). Todos os direitos reservados.
+
+1. Titularidade. O código-fonte, a documentação e os demais arquivos deste
+   repositório ("Software") pertencem à EFFISOLVE e são protegidos pela Lei
+   nº 9.609/1998 (programa de computador) e pela Lei nº 9.610/1998 (direitos
+   autorais). Este Software NÃO é software livre nem de código aberto; o fato
+   de o repositório ser público não concede licença além da prevista aqui.
+
+2. Uso permitido. É permitido executar o Software exclusivamente como GitHub
+   Action, referenciando-o num workflow do GitHub Actions pelo endereço
+   oficial (por exemplo, "uses: EFFISOLVE-IT/totvs-news@v1"), com a
+   configuração feita pelas entradas e variáveis documentadas.
+
+3. Uso proibido. Sem autorização prévia e por escrito da EFFISOLVE, é
+   proibido: copiar, no todo ou em parte, o código para outro repositório ou
+   sistema; modificar, adaptar, traduzir ou criar obras derivadas; distribuir,
+   sublicenciar, vender, alugar ou oferecer o Software como serviço a
+   terceiros; remover avisos de autoria ou desta licença. As funcionalidades
+   da plataforma GitHub que copiam repositórios públicos (como fork) não
+   concedem nenhum desses direitos.
+
+4. Serviços de terceiros. O Software se conecta a serviços que não são da
+   EFFISOLVE (provedor de e-mail, provedores de IA, Telegram, GitHub). Quem
+   usa a Action contrata esses serviços em seu próprio nome, aceita os termos
+   deles e é responsável pelas próprias credenciais, que devem ser guardadas
+   como secrets do repositório.
+
+5. Sem garantia. O Software é fornecido "no estado em que se encontra", sem
+   garantia de qualquer tipo, inclusive de funcionamento contínuo,
+   disponibilidade dos serviços de terceiros ou exatidão dos resumos gerados
+   por IA. Os resumos devem ser conferidos no e-mail original antes de
+   qualquer decisão. Na máxima extensão permitida pela lei, a EFFISOLVE não
+   responde por danos decorrentes do uso, salvo quando houver contrato
+   específico com o usuário dispondo de outra forma.
+
+6. Marcas. TOTVS, Protheus e TOTVS Informa são marcas de seus respectivos
+   titulares. Este Software é independente e não é afiliado, patrocinado nem
+   endossado pela TOTVS S.A. O nome é usado apenas para indicar o conteúdo
+   que o Software processa.
+
+7. Rescisão. O descumprimento desta licença encerra automaticamente a
+   permissão de uso prevista no item 2.
+
+Pedidos de autorização: https://effisolve.com.br

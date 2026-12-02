@@ -1,0 +1,162 @@
+name: "TOTVS News"
+description: "Resume com IA as newsletters do TOTVS Informa recebidas por e-mail e publica no Telegram. Produto EFFISOLVE."
+author: "EFFISOLVE"
+branding:
+  icon: "send"
+  color: "blue"
+
+inputs:
+  # --- Caixa de e-mail (IMAP com SSL) ---
+  server_imap:
+    description: "Servidor IMAP (ex.: imap.seudominio.com.br)"
+    required: false
+  imap_port:
+    description: "Porta IMAP com SSL (padrão 993)"
+    required: false
+  email_user:
+    description: "Usuário (endereço) da caixa que recebe o TOTVS Informa"
+    required: false
+  email_password:
+    description: "Senha da caixa (use um secret)"
+    required: false
+  imap_folder:
+    description: "Pasta lida (padrão INBOX)"
+    required: false
+  imap_processed_folder:
+    description: "Pasta para onde mover depois de publicar (opcional; precisa existir)"
+    required: false
+  # --- Remetentes ---
+  totvs_from_filter:
+    description: "Endereço exato do remetente (padrão totvsinforma@totvs.com.br). Nunca só uma palavra."
+    required: false
+  teste_from_filter:
+    description: "Remetente extra só para testes; o aviso sai marcado como TESTE. Vazio em produção."
+    required: false
+  # --- Telegram ---
+  telegram_bot_token:
+    description: "Token do bot criado no @BotFather (use um secret)"
+    required: false
+  telegram_id:
+    description: "ID do grupo do Telegram (começa com -100)"
+    required: false
+  # --- Público ---
+  publico:
+    description: "Para quem são os avisos (usado no prompt da IA). Padrão: a equipe de TI e sistemas de uma empresa que usa produtos TOTVS"
+    required: false
+  # --- IA principal (padrão Groq) ---
+  ai_endpoint:
+    description: "Endpoint chat/completions no padrão OpenAI da IA principal (padrão Groq)"
+    required: false
+  ai_model:
+    description: "Modelos da IA principal, separados por vírgula, tentados em ordem"
+    required: false
+  ai_api_key:
+    description: "Chave da IA principal (use um secret)"
+    required: false
+  # --- IA reserva (padrão Google Gemini) ---
+  ai2_endpoint:
+    description: "Endpoint da IA reserva (padrão Gemini, compatível com OpenAI)"
+    required: false
+  ai2_model:
+    description: "Modelos da IA reserva, separados por vírgula"
+    required: false
+  ai2_api_key:
+    description: "Chave da IA reserva (use um secret); sem ela a reserva fica desligada"
+    required: false
+  ai_ordem:
+    description: "Ordem dos provedores: AI,AI2 (padrão) ou AI2,AI"
+    required: false
+  ai_pausa_min:
+    description: "Minutos que um modelo fica pausado depois de falhar por sobrecarga ou demora (padrão 120; 0 desliga)"
+    required: false
+  # --- Execução ---
+  dry_run:
+    description: "true = só mostra no log o que seria publicado; não envia nem marca como lido"
+    required: false
+    default: "false"
+  include_seen:
+    description: "true = inclui e-mails já lidos (só vale com dry_run)"
+    required: false
+    default: "false"
+  diagnose:
+    description: "true = lista as pastas e onde estão os e-mails do remetente; não envia nada"
+    required: false
+    default: "false"
+  max_emails:
+    description: "Máximo de e-mails por execução (padrão 10)"
+    required: false
+    default: "10"
+  verificar:
+    description: "true = confere variáveis e secrets e testa IMAP, IA e Telegram sem publicar nada"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Python
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+
+    - name: Dependências
+      shell: bash
+      run: python -m pip install --disable-pip-version-check -q -r "$GITHUB_ACTION_PATH/requirements.txt"
+
+    # Modelos de IA que falharam ficam pausados por ai_pausa_min minutos.
+    # O estado passa de uma execução para a outra pelo cache do Actions.
+    - name: Restaurar pausas da IA
+      if: inputs.verificar != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: .totvs-news-ia.json
+        key: totvs-news-ia-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: totvs-news-ia-
+
+    - name: TOTVS News
+      id: bot
+      shell: bash
+      env:
+        # with: tem prioridade; sem ele, vale a variável de ambiente de mesmo nome
+        SERVER_IMAP: ${{ inputs.server_imap || env.SERVER_IMAP }}
+        IMAP_PORT: ${{ inputs.imap_port || env.IMAP_PORT }}
+        EMAIL_USER: ${{ inputs.email_user || env.EMAIL_USER }}
+        EMAIL_PASSWORD: ${{ inputs.email_password || env.EMAIL_PASSWORD }}
+        IMAP_FOLDER: ${{ inputs.imap_folder || env.IMAP_FOLDER }}
+        IMAP_PROCESSED_FOLDER: ${{ inputs.imap_processed_folder || env.IMAP_PROCESSED_FOLDER }}
+        TOTVS_FROM_FILTER: ${{ inputs.totvs_from_filter || env.TOTVS_FROM_FILTER }}
+        TESTE_FROM_FILTER: ${{ inputs.teste_from_filter || env.TESTE_FROM_FILTER }}
+        TELEGRAM_BOT_TOKEN: ${{ inputs.telegram_bot_token || env.TELEGRAM_BOT_TOKEN }}
+        TELEGRAM_ID: ${{ inputs.telegram_id || env.TELEGRAM_ID }}
+        PUBLICO: ${{ inputs.publico || env.PUBLICO }}
+        AI_ENDPOINT: ${{ inputs.ai_endpoint || env.AI_ENDPOINT }}
+        AI_MODEL: ${{ inputs.ai_model || env.AI_MODEL }}
+        AI_API_KEY: ${{ inputs.ai_api_key || env.AI_API_KEY }}
+        AI2_ENDPOINT: ${{ inputs.ai2_endpoint || env.AI2_ENDPOINT }}
+        AI2_MODEL: ${{ inputs.ai2_model || env.AI2_MODEL }}
+        AI2_API_KEY: ${{ inputs.ai2_api_key || env.AI2_API_KEY }}
+        AI_ORDEM: ${{ inputs.ai_ordem || env.AI_ORDEM }}
+        AI_PAUSA_MIN: ${{ inputs.ai_pausa_min || env.AI_PAUSA_MIN }}
+        DRY_RUN: ${{ inputs.dry_run }}
+        INCLUDE_SEEN: ${{ inputs.include_seen }}
+        DIAGNOSE: ${{ inputs.diagnose }}
+        MAX_EMAILS: ${{ inputs.max_emails }}
+        VERIFICAR: ${{ inputs.verificar }}
+        AI_STATE_FILE: .totvs-news-ia.json
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        before=$(sha256sum .totvs-news-ia.json 2>/dev/null || true)
+        set +e
+        python "$GITHUB_ACTION_PATH/main.py"
+        rc=$?
+        set -e
+        after=$(sha256sum .totvs-news-ia.json 2>/dev/null || true)
+        if [ -n "$after" ] && [ "$before" != "$after" ]; then echo "state_changed=true" >> "$GITHUB_OUTPUT"; fi
+        exit $rc
+
+    - name: Guardar pausas da IA
+      if: always() && inputs.verificar != 'true' && steps.bot.outputs.state_changed == 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: .totvs-news-ia.json
+        key: totvs-news-ia-${{ github.run_id }}-${{ github.run_attempt }}
